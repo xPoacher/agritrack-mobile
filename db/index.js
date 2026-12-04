@@ -1,15 +1,20 @@
 import { Database } from '@nozbe/watermelondb';
 import SQLiteAdapter from '@nozbe/watermelondb/adapters/sqlite';
-import schema from './schema';
+import { mySchema } from './schema';
+import { migrations } from './migrations';
 import CropCycle from './CropCycle';
+import Offer from '../src/models/Offer';
 
 const adapter = new SQLiteAdapter({
-  schema: schema,
+  schema: mySchema,
+  migrations,
   jsi: false,
-  onSetUpError: error => { console.error("Database failed to load", error) }
+  onSetUpError: (error) => {
+    console.error('Database failed to load', error);
+  },
 });
 
 export const database = new Database({
   adapter,
-  modelClasses: [CropCycle],
+  modelClasses: [CropCycle, Offer],
 });

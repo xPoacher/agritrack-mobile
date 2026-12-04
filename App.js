@@ -1,54 +1,66 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { DatabaseProvider } from '@nozbe/watermelondb/react';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { DatabaseProvider } from '@nozbe/watermelondb/react';
 import { database } from './db/index';
+import { startAutoSync } from './db/syncEngine';
 import LoginScreen from './components/LoginScreen';
 import FarmerDashboard from './components/FarmerDashboard';
 
-const App = () => {
-  const [farmerId, setFarmerId] = useState(null);
-  const [farmerName, setFarmerName] = useState(null); // Track the name
+export default function App() {
+  const [loading, setLoading] = useState(true);
+  const [session, setSession] = useState(null);
 
   useEffect(() => {
-    const checkLogin = async () => {
-      const storedId = await AsyncStorage.getItem('farmer_id');
-      const storedName = await AsyncStorage.getItem('farmer_name');
-      if (storedId) {
-        setFarmerId(storedId);
-        setFarmerName(storedName);
+    (async () => {
+      const [id, name, location, token] = await Promise.all([
+        AsyncStorage.getItem('farmer_id'),
+        AsyncStorage.getItem('farmer_name'),
+        AsyncStorage.getItem('farmer_location'),
+        AsyncStorage.getItem('farmer_token'),
+      ]);
+      if (id && token) {
+        setSession({ id, name, location });
       }
-    };
-    checkLogin();
+      setLoading(false);
+    })();
   }, []);
 
-  const handleLogin = (id, name) => {
-    setFarmerId(id);
-    setFarmerName(name);
+  useEffect(() => {
+    if (!session) return;
+    const unsubscribe = startAutoSync();
+    return () => unsubscribe();
+  }, [session]);
+
+  const handleLogin = (id, name, location) => {
+    setSession({ id, name, location });
   };
 
   const handleLogout = async () => {
-    await AsyncStorage.removeItem('farmer_id');
-    await AsyncStorage.removeItem('farmer_name');
-    setFarmerId(null);
-    setFarmerName(null);
+    await AsyncStorage.multiRemove(['farmer_id', 'farmer_name', 'farmer_location', 'farmer_token']);
+    setSession(null);
   };
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <ActivityIndicator size="large" color="#2E7D32" />
+      </View>
+    );
+  }
 
   return (
     <DatabaseProvider database={database}>
-      <View style={styles.container}>
-        {farmerId ? (
-          <FarmerDashboard farmerId={farmerId} farmerName={farmerName} onLogout={handleLogout} />
-        ) : (
-          <LoginScreen onLogin={handleLogin} />
-        )}
-      </View>
+      {session ? (
+        <FarmerDashboard
+          farmerId={session.id}
+          farmerName={session.name}
+          farmerLocation={session.location}
+          onLogout={handleLogout}
+        />
+      ) : (
+        <LoginScreen onLogin={handleLogin} />
+      )}
     </DatabaseProvider>
   );
-};
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F1F8E9' }
-});
-
-export default App;
+}
