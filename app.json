@@ -1,4 +1,18 @@
 {
-  "name": "agritrack_mobile",
-  "displayName": "agritrack_mobile"
+  "expo": {
+    "name": "AgriTrack Farmer",
+    "slug": "agritrack-mobile",
+    "version": "2.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.agritrack.farmer",
+      "versionCode": 2,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1B5E20"
+      }
+    },
+    "icon": "./assets/icon.png"
+  }
 }
