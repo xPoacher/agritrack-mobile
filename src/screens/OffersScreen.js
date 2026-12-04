@@ -1,10 +1,18 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, Text, FlatList, TouchableOpacity, TextInput, StyleSheet, Alert } from 'react-native';
 import withObservables from '@nozbe/with-observables';
 import { database } from '../../db/index';
 
-const OffersList = ({ offers }) => {
+const OffersList = ({ offers, cropCycles }) => {
   const [counterPrices, setCounterPrices] = useState({});
+
+  const cropById = useMemo(() => {
+    const map = {};
+    (cropCycles || []).forEach((crop) => {
+      map[crop.id] = crop;
+    });
+    return map;
+  }, [cropCycles]);
 
   const handleAction = async (offer, actionType) => {
     const counterValue = Number(counterPrices[offer.id]);
@@ -42,6 +50,8 @@ const OffersList = ({ offers }) => {
     const isCounter = item.status === 'Counter';
     const kg = Number(item.requestedKg) || 0;
     const price = Number(item.offeredPricePerKg) || 0;
+    const crop = cropById[item.cropId];
+    const cropLabel = crop?.cropType || `Crop Lot (${item.cropId})`;
 
     return (
       <View style={[styles.card, isAccepted && styles.cardAccepted, isRejected && styles.cardRejected]}>
@@ -59,8 +69,20 @@ const OffersList = ({ offers }) => {
           </Text>
         </View>
 
+        <View style={styles.cropBanner}>
+          <Text style={styles.cropTitle}>
+            Crop: {cropLabel}
+            {kg > 0 ? ` • Reserve ${kg} kg` : ''}
+          </Text>
+          {crop && (
+            <Text style={styles.cropMeta}>
+              In Stock: {Number(crop.quantityAvailable) || 0} kg{crop.location ? ` • ${crop.location}` : ''}
+            </Text>
+          )}
+        </View>
+
         <Text style={[styles.priceText, isRejected && styles.strikeThrough]}>
-          Offered: KES {price}/kg{kg > 0 ? ` • ${kg} kg (Total: KES ${(kg * price).toLocaleString()})` : ''}
+          Offered: KES {price}/kg{kg > 0 ? ` (Total: KES ${(kg * price).toLocaleString()})` : ''}
         </Text>
 
         {isPending && (
@@ -106,6 +128,7 @@ const OffersList = ({ offers }) => {
 
 const enhance = withObservables([], () => ({
   offers: database.collections.get('offers').query().observe(),
+  cropCycles: database.collections.get('crop_cycles').query().observe(),
 }));
 
 const EnhancedOffersList = enhance(OffersList);
@@ -133,7 +156,7 @@ const styles = StyleSheet.create({
   },
   cardAccepted: { borderColor: '#4CAF50', backgroundColor: '#E8F5E9' },
   cardRejected: { borderColor: '#E57373', backgroundColor: '#FFEBEE', opacity: 0.8 },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
   companyText: { fontSize: 18, fontWeight: 'bold', color: '#2E7D32', flex: 1 },
   strikeThrough: { textDecorationLine: 'line-through', color: '#9E9E9E' },
   statusBadge: {
@@ -148,7 +171,18 @@ const styles = StyleSheet.create({
   badgeAccepted: { backgroundColor: '#4CAF50', color: '#fff' },
   badgeRejected: { backgroundColor: '#F44336', color: '#fff' },
   badgeCounter: { backgroundColor: '#FF9800', color: '#fff' },
-  priceText: { fontSize: 16, color: '#424242', marginBottom: 12 },
+  cropBanner: {
+    backgroundColor: '#F1F8E9',
+    borderLeftWidth: 3,
+    borderLeftColor: '#2E7D32',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 4,
+    marginBottom: 8,
+  },
+  cropTitle: { fontSize: 15, fontWeight: 'bold', color: '#1B5E20' },
+  cropMeta: { fontSize: 12, color: '#558B2F', marginTop: 2 },
+  priceText: { fontSize: 15, color: '#424242', marginBottom: 12 },
   buttonRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
   acceptButton: { flex: 1, backgroundColor: '#2E7D32', padding: 10, borderRadius: 6, marginRight: 8, alignItems: 'center' },
   rejectButton: { flex: 1, backgroundColor: '#c62828', padding: 10, borderRadius: 6, marginLeft: 8, alignItems: 'center' },
