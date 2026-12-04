@@ -70,6 +70,7 @@ const CropItem = ({ crop, onAdd, onReduce, onOut }) => {
 class FarmerDashboard extends React.Component {
   state = {
     crops: [],
+      offers: [],
     viewMode: 'DASHBOARD',
     activeTab: 'inventory',
     isSyncing: false,
@@ -112,8 +113,14 @@ class FarmerDashboard extends React.Component {
   fetchCrops = async () => {
     const { database, farmerId } = this.props;
     const cropsCollection = database.get('crop_cycles');
-    const farmerCrops = await cropsCollection.query(Q.where('farmer_id', farmerId)).fetch();
-    this.setState({ crops: farmerCrops });
+    const offersCollection = database.get('offers');
+    const [farmerCrops, allOffers] = await Promise.all([
+      cropsCollection.query(Q.where('farmer_id', farmerId)).fetch(),
+      offersCollection.query().fetch(),
+    ]);
+    const cropIds = new Set(farmerCrops.map((c) => c.id));
+    const farmerOffers = allOffers.filter((o) => cropIds.has(o.cropId));
+    this.setState({ crops: farmerCrops, offers: farmerOffers });
   };
 
   handleAddStock = async (crop, amount) => {
@@ -134,19 +141,13 @@ class FarmerDashboard extends React.Component {
   };
 
   calculateMetrics = () => {
-    const { crops } = this.state;
-    const totalCrops = crops.length;
-    if (totalCrops === 0) return { successRate: '100%', yearlyYields: {} };
-
-    const successful = crops.filter(
-      (c) =>
-        c.harvestStatus === 'Harvested' ||
-        c.harvest_status === 'Harvested' ||
-        c.quantityAvailable > 0 ||
-        c.quantity_available > 0
+    const { crops, offers } = this.state;
+    const acceptedOffers = (offers || []).filter((o) => o.status?.startsWith('Accepted')).length;
+    const resolvedOffers = (offers || []).filter(
+      (o) => o.status?.startsWith('Accepted') || o.status?.startsWith('Rejected')
     ).length;
-
-    const successRate = Math.round((successful / totalCrops) * 100) + '%';
+    const successRate =
+      resolvedOffers > 0 ? Math.round((acceptedOffers / resolvedOffers) * 100) + '%' : '100%';
 
     const yearlyYields = crops.reduce((acc, crop) => {
       const timestamp = crop.datePlanted || crop.date_planted || Date.now();
@@ -228,7 +229,7 @@ class FarmerDashboard extends React.Component {
               <Text style={styles.text}>👤 Name: {displayName}</Text>
               <Text style={styles.text}>📱 Phone: {farmerId}</Text>
               <Text style={styles.text}>📍 Location: {farmerLocation || 'Nyeri Central Ward'}</Text>
-              <Text style={styles.successText}>🎯 System Success Rate: {successRate}</Text>
+              <Text style={styles.successText}>🎯 Trade Fulfillment Rate: {successRate}</Text>
             </View>
 
             <TouchableOpacity
