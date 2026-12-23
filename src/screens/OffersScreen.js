@@ -23,6 +23,7 @@ const OffersList = ({ offers, cropCycles }) => {
 
     try {
       await database.write(async () => {
+        const wasAccepted = offer.status?.startsWith('Accepted');
         await offer.update((record) => {
           if (actionType === 'Accept') record.status = 'Accepted';
           if (actionType === 'Reject') record.status = 'Rejected';
@@ -31,6 +32,17 @@ const OffersList = ({ offers, cropCycles }) => {
             record.offeredPricePerKg = counterValue;
           }
         });
+
+        if (actionType === 'Accept' && !wasAccepted && Number(offer.requestedKg) > 0) {
+          const targetCrop = cropById[offer.cropId];
+          if (targetCrop) {
+            await targetCrop.update((c) => {
+              const nextAvail = Math.max(0, Number(c.quantityAvailable ?? c.expectedYield ?? 0) - Number(offer.requestedKg));
+              c.quantityAvailable = nextAvail;
+              if (nextAvail === 0) c.harvestStatus = 'Out of Stock';
+            });
+          }
+        }
       });
 
       if (actionType === 'Counter') {
