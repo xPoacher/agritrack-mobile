@@ -12,8 +12,8 @@ import {
   Animated,
 } from 'react-native';
 import { database } from '../db/index';
-import LocationPickerButton from '../components/LocationPickerButton';
-import { Colors, CardShadow, SpringConfig } from '../theme/agritrackTheme';
+import LocationPickerButton from '../src/components/LocationPickerButton';
+import { Colors, CardShadow, SpringConfig } from '../src/theme/agritrackTheme';
 
 const makeEmptyCrop = () => ({
   cropType: '',
