@@ -18,8 +18,8 @@ import AddCropForm from './AddCropForm';
 import ConnectionBadge from './ConnectionBadge';
 import { syncData, subscribeSyncEvents } from '../db/syncEngine';
 import OffersScreen from '../src/screens/OffersScreen';
-import { captureDeviceFarmLocation } from '../utils/locationHelper';
-import { Colors, CardShadow, SpringConfig } from '../theme/agritrackTheme';
+import { captureDeviceFarmLocation } from '../src/utils/locationHelper';
+import { Colors, CardShadow, SpringConfig } from '../src/theme/agritrackTheme';
 
 const getAvailableQty = (crop) =>
   Number(
