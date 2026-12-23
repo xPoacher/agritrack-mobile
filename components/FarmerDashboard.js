@@ -1,14 +1,15 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Button,
   ScrollView,
   BackHandler,
   TextInput,
   Alert,
+  Animated,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { withDatabase } from '@nozbe/watermelondb/react';
@@ -17,25 +18,80 @@ import AddCropForm from './AddCropForm';
 import ConnectionBadge from './ConnectionBadge';
 import { syncData, subscribeSyncEvents } from '../db/syncEngine';
 import OffersScreen from '../src/screens/OffersScreen';
+import { captureDeviceFarmLocation } from '../utils/locationHelper';
+import { Colors, CardShadow, SpringConfig } from '../theme/agritrackTheme';
+
+const getAvailableQty = (crop) =>
+  Number(
+    crop.quantityAvailable ??
+      crop.quantity_available ??
+      crop.expectedYield ??
+      crop.expected_yield ??
+      0
+  );
 
 const CropItem = ({ crop, onAdd, onReduce, onOut }) => {
-  const [qty, setQty] = React.useState('');
+  const [qty, setQty] = useState('');
+  const cardScale = useRef(new Animated.Value(1)).current;
+
+  const status = crop.harvestStatus || crop.harvest_status || 'Planted';
+  const available = getAvailableQty(crop);
+  const isOut = available <= 0 || status === 'Out of Stock';
+
+  const pulse = (toValue) => {
+    Animated.spring(cardScale, { ...SpringConfig, toValue }).start();
+  };
+
+  const applyQty = (fn) => {
+    const numeric = Number(qty);
+    if (!numeric || numeric <= 0) {
+      Alert.alert('Invalid Quantity', 'Enter a positive kg amount first.');
+      return;
+    }
+    fn(crop, numeric);
+    setQty('');
+  };
 
   return (
-    <View style={styles.cropCard}>
-      <View>
-        <Text style={styles.cropTitle}>{crop.cropType || crop.crop_type}</Text>
-        <Text style={styles.subtext}>Status: {crop.harvestStatus || crop.harvest_status}</Text>
-        <Text style={styles.subtext}>
-          Available:{' '}
-          {crop.quantityAvailable ?? crop.quantity_available ?? crop.expectedYield ?? crop.expected_yield ?? 0} kg
-        </Text>
+    <Animated.View style={[styles.cropCard, { transform: [{ scale: cardScale }] }]}>
+      <View style={styles.cropHeader}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.cropTitle}>{crop.cropType || crop.crop_type}</Text>
+          <Text style={styles.subtext}>
+            Location: {crop.location || 'Nyeri Central Ward'}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.statusPill,
+            isOut
+              ? styles.statusOut
+              : status === 'Harvested'
+              ? styles.statusHarvested
+              : styles.statusPlanted,
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusPillText,
+              isOut
+                ? styles.statusOutText
+                : status === 'Harvested'
+                ? styles.statusHarvestedText
+                : styles.statusPlantedText,
+            ]}
+          >
+            {isOut ? 'Out of Stock' : status}
+          </Text>
+        </View>
       </View>
+
+      <Text style={styles.availText}>Available: {available.toLocaleString()} kg</Text>
 
       <View style={styles.stockControlRow}>
         <TextInput
           style={styles.stockInput}
-          placeholder="Qty"
+          placeholder="Qty (kg)"
           placeholderTextColor="#888"
           keyboardType="numeric"
           value={qty}
@@ -43,53 +99,58 @@ const CropItem = ({ crop, onAdd, onReduce, onOut }) => {
         />
         <TouchableOpacity
           style={styles.smallBtn}
-          onPress={() => {
-            onAdd(crop, Number(qty));
-            setQty('');
-          }}
+          onPressIn={() => pulse(0.98)}
+          onPressOut={() => pulse(1)}
+          onPress={() => applyQty(onAdd)}
         >
           <Text style={styles.btnText}>+ Add</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.smallBtn, { backgroundColor: '#F57C00' }]}
-          onPress={() => {
-            onReduce(crop, Number(qty));
-            setQty('');
-          }}
+          style={[styles.smallBtn, { backgroundColor: Colors.accent }]}
+          onPressIn={() => pulse(0.98)}
+          onPressOut={() => pulse(1)}
+          onPress={() => applyQty(onReduce)}
         >
           <Text style={styles.btnText}>- Reduce</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.smallBtn, { backgroundColor: '#D32F2F' }]} onPress={() => onOut(crop)}>
+        <TouchableOpacity
+          style={[styles.smallBtn, { backgroundColor: Colors.danger }]}
+          onPressIn={() => pulse(0.98)}
+          onPressOut={() => pulse(1)}
+          onPress={() => onOut(crop)}
+        >
           <Text style={styles.btnText}>Out</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </Animated.View>
   );
 };
 
 class FarmerDashboard extends React.Component {
   state = {
     crops: [],
-      offers: [],
+    offers: [],
     viewMode: 'DASHBOARD',
     activeTab: 'inventory',
     isSyncing: false,
+    locatingGps: false,
+    gpsLocation: null,
   };
 
   componentDidMount() {
     this.fetchCrops();
     this.unsubSync = subscribeSyncEvents((ev) => {
-      if (ev.status === "syncing") this.setState({ isSyncing: true });
-      if (ev.status === "synced") {
+      if (ev.status === 'syncing') this.setState({ isSyncing: true });
+      if (ev.status === 'synced') {
         this.setState({ isSyncing: false });
         this.fetchCrops();
       }
-      if (ev.status === "error") {
+      if (ev.status === 'error') {
         this.setState({ isSyncing: false });
-        if (ev.error === "SESSION_EXPIRED") this.props.onLogout();
+        if (ev.error === 'SESSION_EXPIRED') this.props.onLogout();
       }
     });
-    this.sub = this.props.database.withChangesForTables(['crop_cycles']).subscribe(() => {
+    this.sub = this.props.database.withChangesForTables(['crop_cycles', 'offers']).subscribe(() => {
       this.fetchCrops();
     });
     this.backHandler = BackHandler.addEventListener('hardwareBackPress', this.handleBackPress);
@@ -123,6 +184,18 @@ class FarmerDashboard extends React.Component {
     this.setState({ crops: farmerCrops, offers: farmerOffers });
   };
 
+  handleRefreshGps = async () => {
+    this.setState({ locatingGps: true });
+    const res = await captureDeviceFarmLocation();
+    this.setState({ locatingGps: false });
+
+    if (!res.ok) {
+      Alert.alert('GPS Unavailable', res.error);
+      return;
+    }
+    this.setState({ gpsLocation: res.label });
+  };
+
   handleAddStock = async (crop, amount) => {
     if (!amount || amount <= 0) return;
     await crop.addStock(amount);
@@ -146,8 +219,12 @@ class FarmerDashboard extends React.Component {
     const resolvedOffers = (offers || []).filter(
       (o) => o.status?.startsWith('Accepted') || o.status?.startsWith('Rejected')
     ).length;
-    const successRate =
-      resolvedOffers > 0 ? Math.round((acceptedOffers / resolvedOffers) * 100) + '%' : '100%';
+    const pendingOffers = (offers || []).filter((o) => o.status === 'Pending').length;
+    const rateNumeric =
+      resolvedOffers > 0 ? Math.round((acceptedOffers / resolvedOffers) * 100) : 100;
+    const successRate = `${rateNumeric}%`;
+
+    const totalStockKg = crops.reduce((sum, crop) => sum + getAvailableQty(crop), 0);
 
     const yearlyYields = crops.reduce((acc, crop) => {
       const timestamp = crop.datePlanted || crop.date_planted || Date.now();
@@ -157,7 +234,7 @@ class FarmerDashboard extends React.Component {
       return acc;
     }, {});
 
-    return { successRate, yearlyYields };
+    return { successRate, rateNumeric, pendingOffers, totalStockKg, yearlyYields };
   };
 
   handleSync = async () => {
@@ -167,7 +244,6 @@ class FarmerDashboard extends React.Component {
 
     if (result.ok) {
       this.fetchCrops();
-      // Silent refresh — auto-sync keeps cloud state current
     } else if (result.error === 'SESSION_EXPIRED') {
       Alert.alert('Session Expired', 'Your session expired. Please log in again.');
       this.props.onLogout();
@@ -178,16 +254,18 @@ class FarmerDashboard extends React.Component {
 
   render() {
     const { farmerId, farmerName, farmerLocation, onLogout } = this.props;
-    const { crops, viewMode, activeTab, isSyncing } = this.state;
-    const { successRate, yearlyYields } = this.calculateMetrics();
+    const { crops, viewMode, activeTab, isSyncing, locatingGps, gpsLocation } = this.state;
+    const { successRate, rateNumeric, pendingOffers, totalStockKg, yearlyYields } =
+      this.calculateMetrics();
     const displayName = farmerName || 'Farmer';
+    const effectiveLocation = gpsLocation || farmerLocation || 'Nyeri Central Ward';
 
     if (viewMode === 'ADD_CROP') {
       return (
         <SafeAreaView style={styles.safeArea}>
           <ConnectionBadge syncing={isSyncing} />
-          <View style={{ flex: 1, backgroundColor: '#F1F8E9' }}>
-            <AddCropForm farmerId={farmerId} farmerLocation={farmerLocation} />
+          <View style={{ flex: 1, backgroundColor: Colors.background }}>
+            <AddCropForm farmerId={farmerId} farmerLocation={effectiveLocation} />
           </View>
           <View style={styles.bottomBackButtonContainer}>
             <TouchableOpacity style={styles.bottomBackBtn} onPress={this.handleBackPress}>
@@ -207,29 +285,80 @@ class FarmerDashboard extends React.Component {
             style={[styles.tabButton, activeTab === 'inventory' && styles.activeTabButton]}
             onPress={() => this.setState({ activeTab: 'inventory' })}
           >
-            <Text style={[styles.tabText, activeTab === 'inventory' && styles.activeTabText]}>🌱 My Crops</Text>
+            <Text style={[styles.tabText, activeTab === 'inventory' && styles.activeTabText]}>
+              🌱 My Crops ({crops.length})
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.tabButton, activeTab === 'offers' && styles.activeTabButton]}
             onPress={() => this.setState({ activeTab: 'offers' })}
           >
-            <Text style={[styles.tabText, activeTab === 'offers' && styles.activeTabText]}>💼 Pending Offers</Text>
+            <Text style={[styles.tabText, activeTab === 'offers' && styles.activeTabText]}>
+              💼 Offers ({pendingOffers})
+            </Text>
           </TouchableOpacity>
         </View>
 
         {activeTab === 'offers' ? (
-          <View style={{ flex: 1, backgroundColor: '#F1F8E9' }}>
+          <View style={{ flex: 1, backgroundColor: Colors.background }}>
             <OffersScreen />
           </View>
         ) : (
           <ScrollView contentContainerStyle={styles.container}>
-            <View style={styles.card}>
-              <Text style={styles.title}>Farmer Profile</Text>
-              <Text style={styles.text}>👤 Name: {displayName}</Text>
-              <Text style={styles.text}>📱 Phone: {farmerId}</Text>
-              <Text style={styles.text}>📍 Location: {farmerLocation || 'Nyeri Central Ward'}</Text>
-              <Text style={styles.successText}>🎯 Trade Fulfillment Rate: {successRate}</Text>
+            <View style={styles.profileCard}>
+              <View style={styles.profileHeader}>
+                <View style={styles.avatar}>
+                  <Text style={styles.avatarText}>
+                    {displayName
+                      .split(' ')
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase())
+                      .join('') || 'F'}
+                  </Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.title}>{displayName}</Text>
+                  <Text style={styles.subtext}>📱 {farmerId}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.gpsChip}
+                  onPress={this.handleRefreshGps}
+                  disabled={locatingGps}
+                >
+                  {locatingGps ? (
+                    <ActivityIndicator size="small" color={Colors.primary} />
+                  ) : (
+                    <Text style={styles.gpsChipText}>📍 GPS</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.text}>📍 Location: {effectiveLocation}</Text>
+
+              <View style={styles.rateRow}>
+                <Text style={styles.successText}>🎯 Trade Fulfillment Rate</Text>
+                <Text style={styles.successText}>{successRate}</Text>
+              </View>
+              <View style={styles.rateTrack}>
+                <View style={[styles.rateFill, { width: `${rateNumeric}%` }]} />
+              </View>
+
+              <View style={styles.kpiRow}>
+                <View style={styles.kpiBox}>
+                  <Text style={styles.kpiValue}>{crops.length}</Text>
+                  <Text style={styles.kpiLabel}>Crop Lots</Text>
+                </View>
+                <View style={styles.kpiBox}>
+                  <Text style={styles.kpiValue}>{totalStockKg.toLocaleString()} kg</Text>
+                  <Text style={styles.kpiLabel}>Live Stock</Text>
+                </View>
+                <View style={styles.kpiBox}>
+                  <Text style={styles.kpiValue}>{pendingOffers}</Text>
+                  <Text style={styles.kpiLabel}>Pending Bids</Text>
+                </View>
+              </View>
             </View>
 
             <TouchableOpacity
@@ -243,12 +372,18 @@ class FarmerDashboard extends React.Component {
             </TouchableOpacity>
 
             <View style={styles.buttonRow}>
-              <View style={{ flex: 1, marginRight: 5 }}>
-                <Button title="Log New Crop" color="#2E7D32" onPress={() => this.setState({ viewMode: 'ADD_CROP' })} />
-              </View>
-              <View style={{ flex: 1, marginLeft: 5 }}>
-                <Button title="Logout" color="#D32F2F" onPress={onLogout} />
-              </View>
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: Colors.primaryLight, marginRight: 6 }]}
+                onPress={() => this.setState({ viewMode: 'ADD_CROP' })}
+              >
+                <Text style={styles.actionBtnText}>+ Log New Crop</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionBtn, { backgroundColor: Colors.danger, marginLeft: 6 }]}
+                onPress={onLogout}
+              >
+                <Text style={styles.actionBtnText}>Logout</Text>
+              </TouchableOpacity>
             </View>
 
             <View style={styles.card}>
@@ -257,9 +392,10 @@ class FarmerDashboard extends React.Component {
                 <Text style={styles.subtext}>No yield history logged yet.</Text>
               ) : (
                 Object.entries(yearlyYields).map(([year, yieldTotal]) => (
-                  <Text key={year} style={styles.text}>
-                    📅 {year}: {yieldTotal} kg
-                  </Text>
+                  <View key={year} style={styles.yearRow}>
+                    <Text style={styles.text}>📅 {year}</Text>
+                    <Text style={styles.yearTotal}>{Number(yieldTotal).toLocaleString()} kg</Text>
+                  </View>
                 ))
               )}
             </View>
@@ -286,55 +422,151 @@ class FarmerDashboard extends React.Component {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#fff' },
-  container: { padding: 20, backgroundColor: '#F1F8E9', flexGrow: 1 },
+  safeArea: { flex: 1, backgroundColor: Colors.surface },
+  container: { padding: 20, backgroundColor: Colors.background, flexGrow: 1, paddingBottom: 36 },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: Colors.surface,
     elevation: 3,
     borderBottomWidth: 1,
-    borderBottomColor: '#C8E6C9',
+    borderBottomColor: Colors.border,
   },
   tabButton: { flex: 1, paddingVertical: 14, alignItems: 'center' },
-  activeTabButton: { borderBottomWidth: 3, borderBottomColor: '#2E7D32' },
-  tabText: { fontSize: 14, fontWeight: 'bold', color: '#757575' },
-  activeTabText: { color: '#2E7D32' },
-  bottomBackButtonContainer: { padding: 15, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#C8E6C9', elevation: 4 },
-  bottomBackBtn: { backgroundColor: '#795548', paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
-  bottomBackBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
-  card: {
-    backgroundColor: '#fff',
+  activeTabButton: { borderBottomWidth: 3, borderBottomColor: Colors.primaryLight },
+  tabText: { fontSize: 14, fontWeight: 'bold', color: Colors.muted },
+  activeTabText: { color: Colors.primaryLight },
+  bottomBackButtonContainer: {
     padding: 15,
-    borderRadius: 8,
-    marginBottom: 15,
-    elevation: 2,
-    borderColor: '#C8E6C9',
-    borderWidth: 1,
+    backgroundColor: Colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    elevation: 4,
   },
-  title: { fontSize: 18, fontWeight: 'bold', marginBottom: 5, color: '#1B5E20' },
-  sectionTitle: { fontSize: 16, fontWeight: 'bold', marginVertical: 10, color: '#1B5E20' },
-  text: { fontSize: 14, color: '#424242', marginBottom: 4 },
-  subtext: { fontSize: 12, color: '#757575' },
-  successText: { fontSize: 14, fontWeight: 'bold', color: '#2E7D32', marginTop: 5 },
+  bottomBackBtn: {
+    backgroundColor: '#795548',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  bottomBackBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
+  profileCard: {
+    backgroundColor: Colors.surface,
+    padding: 18,
+    borderRadius: 18,
+    marginBottom: 14,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    ...CardShadow,
+  },
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 10 },
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: Colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: '#fff', fontWeight: '900', fontSize: 16 },
+  gpsChip: {
+    backgroundColor: '#E8F5E9',
+    borderColor: '#A5D6A7',
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  gpsChipText: { color: Colors.primary, fontWeight: '800', fontSize: 12 },
+  rateRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 10, marginBottom: 6 },
+  rateTrack: {
+    height: 8,
+    backgroundColor: '#E8F5E9',
+    borderRadius: 999,
+    overflow: 'hidden',
+    marginBottom: 14,
+  },
+  rateFill: { height: '100%', backgroundColor: Colors.primaryLight, borderRadius: 999 },
+  kpiRow: { flexDirection: 'row', gap: 8 },
+  kpiBox: {
+    flex: 1,
+    backgroundColor: '#F9FBF9',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+  },
+  kpiValue: { fontSize: 15, fontWeight: '900', color: Colors.primary },
+  kpiLabel: { fontSize: 11, color: Colors.muted, fontWeight: '600', marginTop: 2 },
+  card: {
+    backgroundColor: Colors.surface,
+    padding: 16,
+    borderRadius: 16,
+    marginBottom: 15,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    ...CardShadow,
+  },
+  title: { fontSize: 18, fontWeight: '800', color: Colors.primary },
+  sectionTitle: { fontSize: 16, fontWeight: '800', marginVertical: 10, color: Colors.primary },
+  text: { fontSize: 14, color: Colors.text, marginBottom: 4 },
+  subtext: { fontSize: 12, color: Colors.muted },
+  successText: { fontSize: 13, fontWeight: '800', color: Colors.primaryLight },
+  yearRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F8E9',
+  },
+  yearTotal: { fontSize: 14, fontWeight: '700', color: Colors.primary },
   buttonRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 15 },
-  syncBtn: { backgroundColor: '#0288D1', paddingVertical: 12, borderRadius: 8, alignItems: 'center', marginBottom: 15, elevation: 2 },
+  actionBtn: { flex: 1, paddingVertical: 13, borderRadius: 12, alignItems: 'center', elevation: 2 },
+  actionBtnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
+  syncBtn: {
+    backgroundColor: '#0288D1',
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 14,
+    elevation: 2,
+  },
   syncBtnDisabled: { backgroundColor: '#81D4FA' },
-  syncBtnText: { color: '#fff', fontSize: 16, fontWeight: 'bold' },
-  cropCard: { backgroundColor: '#fff', padding: 12, borderRadius: 6, marginBottom: 10, elevation: 1, borderColor: '#C8E6C9', borderWidth: 1 },
-  cropTitle: { fontSize: 16, fontWeight: 'bold', color: '#1B5E20' },
-  stockControlRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10, justifyContent: 'space-between' },
+  syncBtnText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  cropCard: {
+    backgroundColor: Colors.surface,
+    padding: 14,
+    borderRadius: 14,
+    marginBottom: 12,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    ...CardShadow,
+  },
+  cropHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 },
+  cropTitle: { fontSize: 16, fontWeight: '800', color: Colors.primary },
+  availText: { fontSize: 14, fontWeight: '700', color: Colors.text, marginTop: 8 },
+  statusPill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  statusHarvested: { backgroundColor: '#E8F5E9' },
+  statusPlanted: { backgroundColor: '#FFF3E0' },
+  statusOut: { backgroundColor: '#FEE2E2' },
+  statusPillText: { fontSize: 11, fontWeight: '800' },
+  statusHarvestedText: { color: Colors.primaryLight },
+  statusPlantedText: { color: Colors.accent },
+  statusOutText: { color: Colors.danger },
+  stockControlRow: { flexDirection: 'row', alignItems: 'center', marginTop: 12, justifyContent: 'space-between' },
   stockInput: {
     borderWidth: 1,
     borderColor: '#A5D6A7',
-    borderRadius: 4,
+    borderRadius: 8,
     padding: 8,
     flex: 1,
-    marginRight: 5,
-    backgroundColor: '#fff',
+    marginRight: 6,
+    backgroundColor: '#FAFAFA',
     color: '#000',
     textAlign: 'center',
   },
-  smallBtn: { paddingVertical: 8, paddingHorizontal: 10, borderRadius: 4, marginLeft: 5, backgroundColor: '#4CAF50' },
+  smallBtn: { paddingVertical: 9, paddingHorizontal: 10, borderRadius: 8, marginLeft: 5, backgroundColor: '#4CAF50' },
   btnText: { color: '#fff', fontSize: 12, fontWeight: 'bold' },
 });
 

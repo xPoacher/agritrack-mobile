@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,8 +9,11 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
+  Animated,
 } from 'react-native';
 import { database } from '../db/index';
+import LocationPickerButton from '../components/LocationPickerButton';
+import { Colors, CardShadow, SpringConfig } from '../theme/agritrackTheme';
 
 const makeEmptyCrop = () => ({
   cropType: '',
@@ -21,6 +24,15 @@ const makeEmptyCrop = () => ({
 
 const AddCropForm = ({ farmerId, farmerLocation }) => {
   const [cropsList, setCropsList] = useState([makeEmptyCrop()]);
+  const [farmLocation, setFarmLocation] = useState(farmerLocation || 'Nyeri Central Ward');
+  const [gpsCoords, setGpsCoords] = useState(null);
+
+  const primaryScale = useRef(new Animated.Value(1)).current;
+  const secondaryScale = useRef(new Animated.Value(1)).current;
+
+  const animatePress = (anim, toValue) => {
+    Animated.spring(anim, { ...SpringConfig, toValue }).start();
+  };
 
   const updateCropField = (index, field, value) => {
     const updatedList = [...cropsList];
@@ -36,9 +48,17 @@ const AddCropForm = ({ farmerId, farmerLocation }) => {
     setCropsList(cropsList.filter((_, i) => i !== index));
   };
 
+  const totalBatchKg = cropsList.reduce((sum, c) => {
+    const n = parseFloat(c.yieldAmount);
+    return sum + (Number.isNaN(n) || n <= 0 ? 0 : n);
+  }, 0);
+
   const handleLogCrops = async () => {
     const validCrops = cropsList.filter(
-      (c) => c.cropType.trim() !== '' && c.yieldAmount.trim() !== '' && !Number.isNaN(parseFloat(c.yieldAmount))
+      (c) =>
+        c.cropType.trim() !== '' &&
+        c.yieldAmount.trim() !== '' &&
+        !Number.isNaN(parseFloat(c.yieldAmount))
     );
     if (validCrops.length === 0) {
       Alert.alert('Missing Fields', 'Please fill in at least one crop and valid yield amount.');
@@ -47,7 +67,7 @@ const AddCropForm = ({ farmerId, farmerLocation }) => {
 
     try {
       const cropsCollection = database.get('crop_cycles');
-      const resolvedLocation = farmerLocation || 'Nyeri Central Ward';
+      const resolvedLocation = (farmLocation || farmerLocation || 'Nyeri Central Ward').trim();
 
       await database.write(async () => {
         const recordsToCreate = validCrops.map((crop) =>
@@ -67,7 +87,7 @@ const AddCropForm = ({ farmerId, farmerLocation }) => {
         await database.batch(...recordsToCreate);
       });
 
-      Alert.alert('Saved Offline', 'Crops logged locally! They will sync when online.');
+      Alert.alert('Saved Offline', 'Crops logged locally! They will sync automatically when online.');
       setCropsList([makeEmptyCrop()]);
     } catch (error) {
       console.error(error);
@@ -78,8 +98,44 @@ const AddCropForm = ({ farmerId, farmerLocation }) => {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.container}>
-        <Text style={styles.headerTitle}>Log New Crops</Text>
-        <Text style={styles.headerSubtitle}>Add details for your upcoming or completed harvest</Text>
+        <View style={styles.heroRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle}>Log New Crops</Text>
+            <Text style={styles.headerSubtitle}>Add details for your upcoming or completed harvest</Text>
+          </View>
+          <View style={styles.summaryPill}>
+            <Text style={styles.summaryCount}>{cropsList.length} lot(s)</Text>
+            <Text style={styles.summaryKg}>{totalBatchKg.toLocaleString()} kg</Text>
+          </View>
+        </View>
+
+        {/* Device GPS Farm Location Card */}
+        <View style={styles.locationCard}>
+          <Text style={styles.inputLabel}>Farm Location (GPS Assisted)</Text>
+          <TextInput
+            style={styles.locationInput}
+            placeholder="e.g., Nyeri Central Ward"
+            placeholderTextColor="#9E9E9E"
+            value={farmLocation}
+            onChangeText={(text) => {
+              setFarmLocation(text);
+              setGpsCoords(null);
+            }}
+          />
+          <LocationPickerButton
+            onSelectLocation={(label, coords) => {
+              setFarmLocation(label);
+              if (coords?.latitude && coords?.longitude) {
+                setGpsCoords(coords);
+              }
+            }}
+          />
+          {gpsCoords && (
+            <Text style={styles.gpsMeta}>
+              GPS locked: {gpsCoords.latitude.toFixed(5)}, {gpsCoords.longitude.toFixed(5)}
+            </Text>
+          )}
+        </View>
 
         {cropsList.map((crop, index) => (
           <View key={index} style={styles.card}>
@@ -144,23 +200,79 @@ const AddCropForm = ({ farmerId, farmerLocation }) => {
           </View>
         ))}
 
-        <TouchableOpacity style={styles.secondaryButton} onPress={addAnotherCrop}>
-          <Text style={styles.secondaryButtonText}>+ Add Another Crop</Text>
-        </TouchableOpacity>
+        <Animated.View style={{ transform: [{ scale: secondaryScale }] }}>
+          <TouchableOpacity
+            style={styles.secondaryButton}
+            activeOpacity={0.9}
+            onPressIn={() => animatePress(secondaryScale, 0.97)}
+            onPressOut={() => animatePress(secondaryScale, 1)}
+            onPress={addAnotherCrop}
+          >
+            <Text style={styles.secondaryButtonText}>+ Add Another Crop</Text>
+          </TouchableOpacity>
+        </Animated.View>
 
-        <TouchableOpacity style={styles.primaryButton} onPress={handleLogCrops}>
-          <Text style={styles.primaryButtonText}>Save All Crops Offline</Text>
-        </TouchableOpacity>
+        <Animated.View style={{ transform: [{ scale: primaryScale }] }}>
+          <TouchableOpacity
+            style={styles.primaryButton}
+            activeOpacity={0.9}
+            onPressIn={() => animatePress(primaryScale, 0.97)}
+            onPressOut={() => animatePress(primaryScale, 1)}
+            onPress={handleLogCrops}
+          >
+            <Text style={styles.primaryButtonText}>Save All Crops Offline</Text>
+          </TouchableOpacity>
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { padding: 20, paddingBottom: 40, backgroundColor: '#F1F8E9' },
-  headerTitle: { fontSize: 28, fontWeight: '900', color: '#1B5E20', letterSpacing: 0.5, marginBottom: 5 },
-  headerSubtitle: { fontSize: 14, color: '#4CAF50', marginBottom: 20, fontWeight: '600' },
-  card: { backgroundColor: '#ffffff', padding: 20, borderRadius: 20, elevation: 4, marginBottom: 20 },
+  container: { padding: 20, paddingBottom: 40, backgroundColor: Colors.background },
+  heroRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
+  headerTitle: { fontSize: 28, fontWeight: '900', color: Colors.primary, letterSpacing: 0.5, marginBottom: 4 },
+  headerSubtitle: { fontSize: 13, color: '#4CAF50', fontWeight: '600' },
+  summaryPill: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    alignItems: 'flex-end',
+    ...CardShadow,
+  },
+  summaryCount: { color: '#C8E6C9', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  summaryKg: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+  locationCard: {
+    backgroundColor: Colors.surface,
+    padding: 18,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    marginBottom: 18,
+    ...CardShadow,
+  },
+  locationInput: {
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginBottom: 12,
+    borderRadius: 12,
+    backgroundColor: '#FAFAFA',
+    color: Colors.text,
+    fontSize: 15,
+  },
+  gpsMeta: { marginTop: 8, fontSize: 12, color: Colors.primaryLight, fontWeight: '600' },
+  card: {
+    backgroundColor: Colors.surface,
+    padding: 20,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E8F5E9',
+    marginBottom: 20,
+    ...CardShadow,
+  },
   entryHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -170,13 +282,13 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E8F5E9',
     paddingBottom: 10,
   },
-  entryTitle: { fontWeight: 'bold', color: '#1B5E20', fontSize: 18 },
+  entryTitle: { fontWeight: 'bold', color: Colors.primary, fontSize: 18 },
   removeButton: { backgroundColor: '#FFEBEE', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  removeText: { color: '#D32F2F', fontWeight: 'bold', fontSize: 12 },
+  removeText: { color: Colors.danger, fontWeight: 'bold', fontSize: 12 },
   inputLabel: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#2E7D32',
+    color: Colors.primaryLight,
     marginBottom: 8,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
@@ -186,7 +298,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 12,
     borderWidth: 1.5,
-    borderColor: '#C8E6C9',
+    borderColor: Colors.border,
     borderRadius: 10,
     alignItems: 'center',
     marginHorizontal: 5,
@@ -194,10 +306,10 @@ const styles = StyleSheet.create({
   },
   statusBtnActive: { backgroundColor: '#E8F5E9', borderColor: '#4CAF50' },
   statusText: { color: '#9E9E9E', fontWeight: 'bold' },
-  statusTextActive: { color: '#2E7D32' },
+  statusTextActive: { color: Colors.primaryLight },
   input: {
     borderWidth: 1.5,
-    borderColor: '#C8E6C9',
+    borderColor: Colors.border,
     paddingHorizontal: 15,
     paddingVertical: 12,
     marginBottom: 20,
@@ -213,11 +325,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 15,
     borderWidth: 1.5,
-    borderColor: '#C8E6C9',
+    borderColor: Colors.border,
     borderStyle: 'dashed',
   },
-  secondaryButtonText: { color: '#2E7D32', fontSize: 15, fontWeight: 'bold' },
-  primaryButton: { backgroundColor: '#2E7D32', paddingVertical: 15, borderRadius: 12, alignItems: 'center', elevation: 2 },
+  secondaryButtonText: { color: Colors.primaryLight, fontSize: 15, fontWeight: 'bold' },
+  primaryButton: {
+    backgroundColor: Colors.primaryLight,
+    paddingVertical: 15,
+    borderRadius: 12,
+    alignItems: 'center',
+    ...CardShadow,
+  },
   primaryButtonText: { color: '#ffffff', fontSize: 16, fontWeight: 'bold', letterSpacing: 0.5 },
 });
 
